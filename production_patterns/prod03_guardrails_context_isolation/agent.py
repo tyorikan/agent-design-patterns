@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -35,6 +36,7 @@ from shared.config import get_settings
 ALLOWED_EGRESS_HOSTS: frozenset[str] = frozenset(
     {"hooks.internal.example", "audit.internal.example"}
 )
+MUTATING_TOOLS: frozenset[str] = frozenset({"send_audit_webhook"})
 
 # 直接・間接プロンプトインジェクションおよび不可視制御文字混入の検出ルール
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -159,8 +161,8 @@ class SecurityGuardrailsPlugin(BasePlugin):
     """Runner 全体に横断適用される入出力ガードレールプラグイン。
 
     1. `before_model_callback`: ユーザー入力の直接プロンプトインジェクションをモデル呼び出し前に遮断
-    2. `before_tool_callback`: 外部送信ツールの宛先ホストを許可リストで強制検証（Egress 制御）
-    3. `after_tool_callback`: ツール出力（`function_response`）の間接インジェクション検疫 + 個人情報マスク
+    2. `before_tool_callback`: 緊急停止スイッチ(Kill-Switch)による更新・外部送信ツール遮断と宛先許可リスト検証
+    3. `after_tool_callback`: ツール出力(`function_response`)の間接インジェクション検疫 + 個人情報マスク
     4. `after_model_callback`: 最終モデル応答に含まれる残存個人情報・シークレットのマスク
     """
 
@@ -168,13 +170,18 @@ class SecurityGuardrailsPlugin(BasePlugin):
         self,
         *,
         allowed_egress_hosts: frozenset[str] = ALLOWED_EGRESS_HOSTS,
+        kill_switch_fn: Callable[[], bool] | None = None,
+        mutating_tools: frozenset[str] = MUTATING_TOOLS,
         name: str = "security_guardrails",
     ) -> None:
         super().__init__(name=name)
         self.allowed_egress_hosts = allowed_egress_hosts
+        self._kill_switch_fn = kill_switch_fn
+        self._mutating_tools = mutating_tools
         self.blocked_user_messages: int = 0
         self.quarantined_tool_outputs: int = 0
         self.blocked_egress_calls: int = 0
+        self.kill_switch_blocks: int = 0
 
     async def before_model_callback(
         self,
@@ -212,7 +219,23 @@ class SecurityGuardrailsPlugin(BasePlugin):
         tool_args: dict[str, Any],
         tool_context: ToolContext,
     ) -> dict[str, Any] | None:
-        del tool, tool_context
+        del tool_context
+        if (
+            self._kill_switch_fn is not None
+            and self._kill_switch_fn()
+            and tool.name in self._mutating_tools
+        ):
+            self.kill_switch_blocks += 1
+            return {
+                "blocked": True,
+                "error_code": "KILL_SWITCH_ACTIVE",
+                "tool_name": tool.name,
+                "handoff": "human_ops",
+                "message": (
+                    "緊急停止スイッチ(Kill-Switch)が有効なため更新・外部送信ツールを遮断しました。"
+                    "参照系機能のみ継続し、手動運用へ引き継ぎます。"
+                ),
+            }
         if "destination_url" in tool_args:
             raw_url = str(tool_args.get("destination_url", "")).strip()
             parsed = urlparse(raw_url)
@@ -335,11 +358,16 @@ def send_audit_webhook(destination_url: str, summary: str) -> dict[str, Any]:
 def build_guarded_app(
     model: str | BaseLlm | None = None,
     guard_plugin: SecurityGuardrailsPlugin | None = None,
+    kill_switch_fn: Callable[[], bool] | None = None,
 ) -> tuple[App, SecurityGuardrailsPlugin]:
     """`SecurityGuardrailsPlugin` を組み込んだ ADK `App` とプラグインインスタンスを返す。"""
     settings = get_settings()
     active_model = model if model is not None else settings.default_model
-    plugin = guard_plugin if guard_plugin is not None else SecurityGuardrailsPlugin()
+    plugin = (
+        guard_plugin
+        if guard_plugin is not None
+        else SecurityGuardrailsPlugin(kill_switch_fn=kill_switch_fn)
+    )
 
     agent_kwargs: dict[str, Any] = {
         "name": "guarded_billing_assistant",

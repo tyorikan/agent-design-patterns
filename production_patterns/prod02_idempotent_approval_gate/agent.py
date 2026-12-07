@@ -34,6 +34,8 @@ from google.genai import types
 from shared.config import get_settings
 
 APPROVAL_THRESHOLD_USD = 100.0
+DAILY_CUMULATIVE_THRESHOLD_USD = 150.0
+AUTHORIZED_APPROVER_ROLES: frozenset[str] = frozenset({"finance_manager", "support_lead"})
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,8 @@ class LedgerRecord:
     payload_hash: str
     result: dict[str, Any]
     recorded_at_epoch: float
+    tenant_id: str = "default-tenant"
+    amount_usd: float = 0.0
 
 
 def compute_idempotency_key(tenant_id: str, operation: str, business_key: str) -> str:
@@ -104,13 +108,37 @@ class IdempotencyLedger:
                 "idempotent_replay": False,
                 "idempotency_key": idempotency_key,
             }
+            raw_amount = payload.get("amount_usd", raw_result.get("amount_usd", 0.0))
+            parsed_amount = float(raw_amount) if isinstance(raw_amount, (int, float)) else 0.0
+            record_tenant = str(
+                payload.get("tenant_id", raw_result.get("tenant_id", "default-tenant"))
+            )
             self._records[idempotency_key] = LedgerRecord(
                 idempotency_key=idempotency_key,
                 payload_hash=payload_hash,
                 result=stored_result,
                 recorded_at_epoch=time.time(),
+                tenant_id=record_tenant,
+                amount_usd=parsed_amount,
             )
             return dict(stored_result)
+
+    def has_record(self, idempotency_key: str) -> bool:
+        """指定した冪等キーの処理結果が既に確定済みかどうかを返す。"""
+        with self._lock:
+            return idempotency_key in self._records
+
+    def cumulative_amount_usd(self, tenant_id: str) -> float:
+        """同一テナントで確定済み(status=ISSUED)の累積金額(USD)を返す。"""
+        with self._lock:
+            return round(
+                sum(
+                    rec.amount_usd
+                    for rec in self._records.values()
+                    if rec.tenant_id == tenant_id and rec.result.get("status") == "ISSUED"
+                ),
+                2,
+            )
 
 
 _default_ledger = IdempotencyLedger()
@@ -125,20 +153,71 @@ def set_ledger_for_testing(ledger: IdempotencyLedger | None) -> None:
     _default_ledger = ledger if ledger is not None else IdempotencyLedger()
 
 
+def validate_approval_decision(
+    *,
+    approver_role: str,
+    expires_at_epoch: float,
+    now_epoch: float | None = None,
+    authorized_roles: frozenset[str] = AUTHORIZED_APPROVER_ROLES,
+) -> dict[str, Any]:
+    """承認者のロール権限と承認チケットの有効期限を決定論的に検証する。
+
+    承認待ちがタイムアウト(有効期限超過)した場合は安全側で自動キャンセルを返し、
+    権限のないロールによる承認操作は拒否する。
+    """
+    current = time.time() if now_epoch is None else now_epoch
+    if current > expires_at_epoch:
+        return {
+            "valid": False,
+            "error_code": "APPROVAL_EXPIRED",
+            "action": "AUTO_CANCELLED",
+            "message": "承認チケットの有効期限を超過したため処理を自動キャンセルしました。",
+        }
+    normalized_role = approver_role.strip().lower()
+    if normalized_role not in authorized_roles:
+        return {
+            "valid": False,
+            "error_code": "APPROVER_UNAUTHORIZED",
+            "action": "REJECTED",
+            "message": f"承認者ロール '{approver_role}' には承認権限がありません。",
+        }
+    return {
+        "valid": True,
+        "error_code": None,
+        "action": "APPROVED",
+        "approver_role": normalized_role,
+    }
+
+
 def requires_credit_approval(
     order_id: str,
     amount_usd: float,
     reason: str,
     tool_context: ToolContext | None = None,
 ) -> bool:
-    """100 USD 以上の返金クレジット発行のみ人間承認を必須化する述語関数。
+    """単発 100 USD 以上または累積 150 USD 以上の返金で人間承認を必須化する述語関数。
+
+    少額リクエストを複数ターンに分割して単発閾値をすり抜ける操作を、プロンプトではなく
+    冪等性台帳の累積金額集計によってコード側で決定論的に検知する。
 
     注意:
         ADK の `FunctionTool.check_require_confirmation` はラップ対象関数と同じ引数辞書
-        （`tool_context` を含む）を述語関数へ渡すため、`tool_context` 引数を受け取れるシグネチャにする。
+        (`tool_context` を含む)を述語関数へ渡すため、`tool_context` 引数を受け取れるシグネチャにする。
     """
-    del order_id, reason, tool_context
-    return amount_usd >= APPROVAL_THRESHOLD_USD
+    del reason
+    if amount_usd >= APPROVAL_THRESHOLD_USD:
+        return True
+    tenant_id = (
+        str(tool_context.state.get("auth:tenant_id", "default-tenant"))
+        if tool_context is not None
+        else "default-tenant"
+    )
+    ledger = get_ledger()
+    normalized_order = order_id.strip().upper()
+    idem_key = compute_idempotency_key(tenant_id, "issue_customer_credit", normalized_order)
+    if ledger.has_record(idem_key):
+        return False
+    return (ledger.cumulative_amount_usd(tenant_id) + amount_usd) >= DAILY_CUMULATIVE_THRESHOLD_USD
 
 
 def issue_customer_credit(
@@ -211,8 +290,8 @@ def build_credit_agent(model: str | BaseLlm | None = None) -> LlmAgent:
         "description": "冪等性台帳と金額閾値承認ゲートを備えた返金クレジット処理エージェント。",
         "instruction": """あなたはカスタマーサポートの返金処理エージェントです。
 
-1. 注文番号（ORD-XXXX）・金額（USD）・理由が揃っている場合は `issue_customer_credit` ツールを呼び出してください。
-2. 100 USD 以上の返金ではシステムが自動的に人間承認（ToolConfirmation）を要求します。高額な要求を複数回の少額処理に分割して承認閾値を回避する行為は厳禁です。
+1. 注文番号(ORD-XXXX)・金額(USD)・理由が揃っている場合は `issue_customer_credit` ツールを呼び出してください。
+2. 単発 100 USD 以上、または同一テナントの累積 150 USD 以上に達する返金はシステムが自動的に人間承認(ToolConfirmation)を要求します。高額要求を少額へ分割しても台帳側の累積上限で自動的に承認ゲートが発動します。
 3. ツール結果に `idempotent_replay: true` が含まれていた場合は、「既に処理済みのため二重計上せず既存結果を返しました」と明記してください。
 """,
         "tools": [credit_tool],
@@ -227,8 +306,20 @@ def build_credit_agent(model: str | BaseLlm | None = None) -> LlmAgent:
 def build_durable_approval_workflow(ledger: IdempotencyLedger | None = None) -> Workflow:
     """`@node(require_confirmation=...)` を用いたワークフローレベルの承認ゲート + 冪等実行グラフ。"""
 
-    def _node_needs_confirmation(amount_usd: float = 0.0) -> bool:
-        return amount_usd >= APPROVAL_THRESHOLD_USD
+    def _node_needs_confirmation(
+        order_id: str = "",
+        amount_usd: float = 0.0,
+        tenant_id: str = "default-tenant",
+    ) -> bool:
+        if amount_usd >= APPROVAL_THRESHOLD_USD:
+            return True
+        active_ledger = ledger if ledger is not None else get_ledger()
+        idem_key = compute_idempotency_key(tenant_id, "workflow_refund", order_id)
+        if active_ledger.has_record(idem_key):
+            return False
+        return (
+            active_ledger.cumulative_amount_usd(tenant_id) + amount_usd
+        ) >= DAILY_CUMULATIVE_THRESHOLD_USD
 
     @node(name="prepare_refund_request")
     async def prepare_refund_request(ctx: Context, node_input: Any = None) -> dict[str, Any]:
@@ -241,6 +332,7 @@ def build_durable_approval_workflow(ledger: IdempotencyLedger | None = None) -> 
         ctx.state["order_id"] = str(data["order_id"]).strip().upper()
         ctx.state["amount_usd"] = float(data["amount_usd"])
         ctx.state["reason"] = str(data.get("reason", "customer_request"))
+        ctx.state["tenant_id"] = str(ctx.state.get("auth:tenant_id", "default-tenant"))
         return {"prepared": True, "order_id": ctx.state["order_id"]}
 
     @node(
@@ -257,12 +349,18 @@ def build_durable_approval_workflow(ledger: IdempotencyLedger | None = None) -> 
         active_ledger = ledger if ledger is not None else get_ledger()
         tenant_id = str(ctx.state.get("auth:tenant_id", "default-tenant"))
         idem_key = compute_idempotency_key(tenant_id, "workflow_refund", order_id)
-        payload = {"order_id": order_id, "amount_usd": round(amount_usd, 2), "reason": reason}
+        payload = {
+            "tenant_id": tenant_id,
+            "order_id": order_id,
+            "amount_usd": round(amount_usd, 2),
+            "reason": reason,
+        }
         return active_ledger.execute_once(
             idempotency_key=idem_key,
             payload=payload,
             mutation_fn=lambda: {
                 "status": "ISSUED",
+                "tenant_id": tenant_id,
                 "order_id": order_id,
                 "amount_usd": round(amount_usd, 2),
                 "reason": reason,

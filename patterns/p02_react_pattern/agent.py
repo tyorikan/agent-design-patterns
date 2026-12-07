@@ -94,7 +94,7 @@ def calculate(expression: str) -> dict[str, str]:
         return {"expression": expression, "result": str(result)}
     except ZeroDivisionError:
         return {"error": "ゼロ除算エラーが発生しました"}
-    except Exception as e:
+    except (ValueError, SyntaxError, TypeError, OverflowError) as e:
         return {"error": str(e)}
 
 

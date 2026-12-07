@@ -51,13 +51,19 @@ BigQuery や LLM 推論などのコスト急増要因を特定し、削減見込
 
 | メトリクス名 | 実装方式 | 検証内容 |
 |---|---|---|
-| `non_empty_structured_answer` | インライン Python 関数（無料・ミリ秒） | 空応答や極端に短い不完全応答でないか |
-| `agent_turn_count` | インライン Python 関数（無料・ミリ秒） | 実行トレース（`agent_data.turns`）が正常に記録されているか |
-| `custom_response_quality` | `response_quality.py`（`gemini-4-hydrogen`） | 期待される原因・試算値と矛盾がないかを Pydantic スキーマで 1〜5 点採点 |
+| `non_empty_structured_answer` | インライン Python 関数(無料・ミリ秒) | 空応答や極端に短い不完全応答でないか |
+| `agent_turn_count` | インライン Python 関数(無料・ミリ秒) | 実行トレース(`agent_data.turns`)が正常に記録されているか |
+| `custom_response_quality` | `response_quality.py`(`gemini-4-hydrogen`) | 3 観点(`cause_accurate` / `cost_consistent` / `no_prohibited_claim`)を二値(Yes/No/Unknown)で判定し、全件 `yes` のみ `1.0`、それ以外は `0.0`(Fail-Closed)を返す |
 
-### 2. 審査モデル名の外部設定化（`tests/eval/response_quality.py`）
+### 2. 評価データセットの Dev / Holdout 分離と二値ルーブリック
 
-評価コード内に古いモデル名を固定記述すると、モデルの提供終了時に CI パイプライン全体が停止します。環境変数 `EVAL_JUDGE_MODEL`（既定値 `gemini-4-hydrogen`）で外部から注入可能にし、`thinking_level="LOW"` と構造化出力（`response_schema`）で採点の再現性を高めています。
+プロンプト調整に使ったケースだけで合否を判定すると過学習(データセット汚染)を見逃します。また、1〜5 点採点は中央値(3〜4点)へ偏りやすく合否境界が曖昧になるため、本パターンでは以下を組み合わせています。
+
+- **Dev / Holdout 分離**: 調整用の `datasets/dev-dataset.json` と、最終ゲート専用の `datasets/holdout-test-dataset.json`(ID 完全分離・監視対象外サービスの推測拒否ネガティブケースを含む)を分割管理
+- **観点別二値ルーブリック**: `BinaryRubricVerdict` で 3 観点を独立判定し、`unknown` を含め 1 つでも `yes` 以外があれば `0.0` として安全側に倒す
+- **カテゴリ別崩壊検知**: `scripts/ci_eval_gate.py` は全体平均(`custom_response_quality >= 0.85`)に加えて `category_metrics` の各カテゴリ下限(`>= 0.70`)も検査し、全体平均の上昇に隠れた特定カテゴリ劣化を遮断する
+
+審査モデル名は環境変数 `EVAL_JUDGE_MODEL`(既定値 `gemini-4-hydrogen`)で外部から注入可能にし、`thinking_level="LOW"` と構造化出力(`response_schema`)で採点の再現性を高めています。
 
 ### 3. CLI 終了コード仕様を補完する閾値判定スクリプト（`scripts/ci_eval_gate.py`）
 
@@ -80,11 +86,11 @@ BigQuery や LLM 推論などのコスト急増要因を特定し、削減見込
 PYTHONPATH=agents_cli_patterns/cli02_evaluation_gate:. \
   .venv/bin/adk api_server agents_cli_patterns/cli02_evaluation_gate --port 8012
 
-# ターミナル B:
+# ターミナル B(最終ゲートは Holdout テストセットを使用):
 cd agents_cli_patterns/cli02_evaluation_gate
 agents-cli eval run \
   --url http://127.0.0.1:8012 \
-  --dataset tests/eval/datasets/basic-dataset.json \
+  --dataset tests/eval/datasets/holdout-test-dataset.json \
   --config tests/eval/eval_config.yaml
 python scripts/ci_eval_gate.py
 

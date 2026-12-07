@@ -54,6 +54,13 @@ RPO/RTO 基準やコンテナ運用規約に関する質問には該当文書 ID
 
 クラウドリソースへ直接変更を加える前に、`agents-cli deploy --dry-run` でマニフェスト・コンテナ定義・ターゲット設定の整合性をローカルで事前検査できます。
 
+### 4. トレース秘匿デフォルトとセッション TTL 設計
+
+本番コンテナ(`Dockerfile`)では、会話本文や個人情報がトレーススパンへ平文記録される事故を防ぐため、既定で `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false` と `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=NO_CONTENT` を設定しています。
+
+- **オンライン評価とのトレードオフ**: 自動オンライン評価でモデル入出力を収集する必要がある場合は、`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` を `EVENT_ONLY` へ切り替える必要があります。その際は、トレース・イベント出力先への閲覧権限(最小権限 IAM)とデータ保持期間(TTL)を先に定義してください。
+- **永続セッションのライフサイクル管理**: `VertexAiSessionService` 等の永続セッションバックエンドを使う本番環境では、セッション作成時に有効期限(TTL)を設定し、不要になった対話履歴が際限なく蓄積されない設計にしてください。また、ユーザー削除要求に応じたセッション・メモリ削除手順を運用設計に含めます。
+
 ## トレードオフ
 
 | 観点 | 評価 |

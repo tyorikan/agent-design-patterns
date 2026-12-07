@@ -34,9 +34,9 @@ sequenceDiagram
 - リスクや金額の低い定型処理は即時自動実行し、一定の閾値（例: 100 USD 以上）を超える操作だけ人間の承認を必須にしたい場合
 
 ❌ **不向きな場合・できないこと:**
-- **インメモリ台帳のままでは複数コンテナ・再起動を跨いだ重複排除はできない**: サンプルの `IdempotencyLedger` は学習・単体テスト向けにプロセスメモリ上に保持しているため、Cloud Run 等で本番運用する際は必ず **Cloud SQL（PostgreSQL）や Spanner 等の ACID トランザクション対応 DB の `UNIQUE` 制約付きテーブル**へ置き換える必要がある
-- **単発の金額閾値だけでは「少額への分割要求」は防げない**: 1 回あたり 90 USD の要求を複数回繰り返して 100 USD の承認ゲートを回避する挙動を防ぐには、同一注文・同一ユーザーの期間累積額を台帳側で合算判定する必要がある
-- **`ResumabilityConfig` の永続化互換確認が必須**: `google-adk 2.13.0` 時点では `ResumabilityConfig` は `@experimental` 扱いのため、長時間待機を伴う本番システムでは採用する永続 `SessionService` 上で再開イベントの統合テストを必ず実施すること
+- **インメモリ台帳のままでは複数コンテナ・再起動を跨いだ重複排除はできない**: サンプルの `IdempotencyLedger` は学習・単体テスト向けにプロセスメモリ上に保持しているため、本番運用する際は必ず ACID トランザクション対応 DB(PostgreSQL や Spanner 等)の `UNIQUE` 制約付きテーブルへ置き換える必要がある
+- **ADK の Tool Confirmation(`FunctionTool(..., require_confirmation=...)`)は永続セッションバックエンド(`DatabaseSessionService` / `VertexAiSessionService`)に非対応**: プロセス再起動や複数インスタンスを跨いで承認待ちを永続化する必要がある本番環境では、`FunctionTool` の組み込み確認に依存せず、`Workflow` の中断・再開(`RequestInput`)または外部 DB の承認チケットテーブルで承認状態を管理する設計へ切り替える必要がある
+- **`ResumabilityConfig` の永続化互換確認が必須**: `google-adk 2.13.0` 時点では `ResumabilityConfig` は `@experimental` 扱いのため、長時間待機を伴う本番システムでは採用する永続セッション実装上で再開イベントの統合テストを必ず実施すること
 
 ## Human-in-the-Loop (Lv.11) との違い
 
@@ -64,12 +64,25 @@ sequenceDiagram
 
 さらに、同一の `IdempotencyKey` に対して**前回と異なる金額やパラメータ**（例: 初回 `\$45` だった注文番号に対し `\$450`）で再送された場合は、キャッシュ結果をそのまま返すと引数不整合が隠蔽されるため、引数全体の SHA-256 ハッシュ `payload_hash` を照合して `CONFLICT (IDEMPOTENCY_PAYLOAD_MISMATCH)` を返します。
 
-### 2. ツールレベルとワークフローレベルの 2 種類の宣言的承認ゲート
+### 2. ツールレベルとワークフローレベルの 2 種類の宣言的承認ゲートと累積上限・承認者検証
 
 - **ツール単位**: `FunctionTool(issue_customer_credit, require_confirmation=requires_credit_approval)`
 - **ノード単位**: `@node(..., require_confirmation=_node_needs_confirmation, rerun_on_resume=True)`
+- **分割回避の決定論的抑止**: 単発閾値(`APPROVAL_THRESHOLD_USD = 100.0`)だけでなく、台帳に記録された同一テナントの確定済み合計との合算が累積上限(`DAILY_CUMULATIVE_THRESHOLD_USD = 150.0`)に達した場合も自動的に承認ゲートを発動します。これにより、少額返金を複数ターンに分割して承認をすり抜ける操作をコード境界で防ぎます。
+- **承認者権限と有効期限の検証(`validate_approval_decision`)**: 承認操作を受け取る際は、承認者ロール(`AUTHORIZED_APPROVER_ROLES`)と承認チケットの有効期限を検証し、期限超過時は安全側で自動キャンセル(`APPROVAL_EXPIRED` / `AUTO_CANCELLED`)します。
 
-いずれも LLM のプロンプト解釈に頼らず、ADK ランタイムが関数実行の直前で割り込みイベントを発行します。
+いずれも LLM のプロンプト解釈に頼らず、ランタイムと決定論的な検証コードで実行直前の承認境界を強制します。
+
+### 3. ツール種別ごとの再試行安全性(Retry Safety)分類
+
+At-Least-Once 実行環境では、すべてのツールを同じ再試行ポリシーで扱ってはなりません。本番設計では各ツールを以下の 4 区分に分類して制御します。
+
+| 区分 | 例 | 自動再試行 | 必須ガード |
+|---|---|---|---|
+| 参照専用(Read-only) | 注文照会・規約検索 | 可(指数バックオフ) | タイムアウト上限・レート制限 |
+| 状態変更・低リスク | 少額クレジット付与・ステータス更新 | 冪等キー付きで可 | 決定論的 `IdempotencyKey` + `payload_hash` 照合 |
+| 高リスク操作(不可逆・高額) | 高額返金・本番設定変更・データ削除 | 不可(承認前は遮断) | 人間承認(ロール権限・有効期限付き) + 冪等キー |
+| 外部通知・課金連携 | 顧客メール送信・外部 Webhook | 配信重複防止キー付きのみ可 | 宛先許可リスト + 送信済み台帳での重複排除 |
 
 ## トレードオフ
 

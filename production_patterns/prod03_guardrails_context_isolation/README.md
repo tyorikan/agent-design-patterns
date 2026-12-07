@@ -48,17 +48,34 @@ flowchart TB
 
 `list_tenant_invoices` ツールの関数シグネチャには、あえて `tenant_id` 引数を用意していません。サーバー側の認証ミドルウェアがセッション生成時に設定した `tool_context.state["auth:tenant_id"]` のみを参照し、未設定時は空配列ではなく `PERMISSION_DENIED` で即座に拒否（Fail-Closed）します。
 
-### 2. `SecurityGuardrailsPlugin` による 4 段階ライフサイクル保護
+### 2. `SecurityGuardrailsPlugin` による 4 段階ライフサイクル保護と Kill-Switch
 
 ADK 公式の [Callbacks Design Patterns — Guardrails & Policy Enforcement](https://adk.dev/callbacks/design-patterns-and-best-practices/) に従い、`BasePlugin` の 4 フックで境界を制御します。
 - `before_model_callback`: ユーザー入力の命令上書き構文を検査し、違反時は `LlmResponse` を直接返して LLM 呼び出し自体をスキップ
-- `before_tool_callback`: `destination_url` が HTTPS かつ `ALLOWED_EGRESS_HOSTS` に含まれるかを検証
+- `before_tool_callback`: ① 緊急停止スイッチ(`kill_switch_fn`)が有効な場合に更新・外部送信ツール(`MUTATING_TOOLS`)のみを `KILL_SWITCH_ACTIVE` で即時遮断(参照系は継続し、再デプロイ不要で機能縮退・人間対応へ切替)、② `destination_url` が HTTPS かつ `ALLOWED_EGRESS_HOSTS` に含まれるかを検証
 - `after_tool_callback`: ツール戻り値内の間接インジェクションを検疫し、メールアドレス・カード番号・シークレット文字列を `[REDACTED_*]` に置換
 - `after_model_callback`: 最終応答テキストに残存する機密パターンを再マスク
 
-### 3. Google Cloud Model Armor との併用時の注意点
+### 3. 外部スクリーニング基盤(Model Armor 等)併用時の制約と段階導入
 
-本番環境では `App(plugins=[...])` に `google.adk.integrations.model_armor.ModelArmorPlugin` を追加できます。`gemini-4-hydrogen` は `GOOGLE_CLOUD_LOCATION=global` エンドポイントを使用しますが、Model Armor API は `us-central1` 等のリージョンエンドポイントを使用するため、それぞれのロケーション設定を分離し、ユーザー入力だけでなくツール出力検査も有効化してください。
+本番環境で `App(plugins=[...])` に `ModelArmorPlugin` を併用する際は、以下のプラットフォーム制約を前提に多層設計する必要があります。
+
+- **ツール結果(`function_response`)は検査対象外**: `ModelArmorPlugin` は直近のユーザー入力とモデル応答のみを検査し、ツール戻り値は検査しません。外部データ経由の間接インジェクション対策は、本パターンの `after_tool_callback` やゲートウェイ側スクリーニングで必ず補完してください。
+- **リージョン制約(東京リージョンの既定データレジデンシー)**: 東京リージョン(`asia-northeast1`)の既定モードで対応するのは Responsible AI・SDP・Prompt Injection / Jailbreak 検査に限られ、Malicious URL・CSAM・Topic・Multilingual・Image・Virus スキャンは非対応です。要件に応じてリージョン選定や代替検査を設計してください。
+- **段階導入と出力 UI 防御**: 本番遮断をいきなり有効化せず、`INSPECT_ONLY` で誤検知率(False Positive)を計測してから `INSPECT_AND_BLOCK` へ段階移行します。あわせてフロントエンド側では HTML/Markdown のサニタイズと CSP(`Content-Security-Policy`)を適用し、出力に埋め込まれた画像 URL やスクリプト経由の情報持ち出しを防ぎます。
+
+### 4. 本番インフラ層との境界(DB 側 RLS/CLS・Secret Manager)
+
+アプリ層のセッション束縛アクセス制御は、本番環境ではインフラ・DB 層の強制と組み合わせて完成させます。
+
+```sql
+-- 例: PostgreSQL の Row-Level Security (RLS) 強制
+ALTER TABLE tenant_invoices ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_policy ON tenant_invoices
+  USING (tenant_id = current_setting('app.tenant_id', true));
+```
+
+API キーや DB 接続資格情報はコードや環境変数平文に直書きせず、Secret Manager(`SecretManagerServiceClient` / `access_secret_version`)経由で実行時に取得し、参照専用・更新系で権限を分離します。
 
 ## トレードオフ
 

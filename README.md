@@ -35,7 +35,7 @@ pip install -e ".[dev]"
 ### 実行方法
 
 ```bash
-# 1. Lv.1 ユニットテスト（外部 API 通信なし・全 3 トラック 138 テストを約 6 秒で検証）
+# 1. Lv.1 ユニットテスト（外部 API 通信なし・全 3 トラック 143 テストを約 6 秒で検証）
 .venv/bin/pytest tests/unit/ -v
 
 # 2. 各パターンのデモ実行（GOOGLE_CLOUD_PROJECT 設定時）

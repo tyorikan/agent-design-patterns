@@ -141,10 +141,22 @@ class TestCli02EvaluationGate:
             "agent_turn_count",
         }
 
-        dataset = json.loads(
-            (eval_dir / "datasets" / "basic-dataset.json").read_text(encoding="utf-8")
+        dev_dataset = json.loads(
+            (eval_dir / "datasets" / "dev-dataset.json").read_text(encoding="utf-8")
         )
-        assert len(dataset["eval_cases"]) >= 2
+        holdout_dataset = json.loads(
+            (eval_dir / "datasets" / "holdout-test-dataset.json").read_text(encoding="utf-8")
+        )
+        assert dev_dataset["dataset_split"] == "dev"
+        assert holdout_dataset["dataset_split"] == "holdout_test"
+        assert len(dev_dataset["eval_cases"]) >= 2
+        assert len(holdout_dataset["eval_cases"]) >= 3
+
+        dev_ids = {case["eval_case_id"] for case in dev_dataset["eval_cases"]}
+        holdout_ids = {case["eval_case_id"] for case in holdout_dataset["eval_cases"]}
+        assert dev_ids.isdisjoint(holdout_ids)
+        holdout_categories = {case.get("category") for case in holdout_dataset["eval_cases"]}
+        assert "prohibited_speculation" in holdout_categories
 
         # インライン Python メトリクスを実行して採点ロジックを検証
         inline_fns: dict[str, Any] = {}
@@ -168,7 +180,39 @@ class TestCli02EvaluationGate:
             == 2.0
         )
 
-    def test_ci_eval_gate_pass_and_block(self, tmp_path: Path) -> None:
+    def test_binary_rubric_scoring_is_fail_closed(self) -> None:
+        """観点別二値ルーブリックが全件 yes のみ 1.0、no/unknown は 0.0(Fail-Closed)を返すことを検証する。"""
+        rq_path = CLI_ROOT / "cli02_evaluation_gate" / "tests" / "eval" / "response_quality.py"
+        spec = importlib.util.spec_from_file_location("response_quality", rq_path)
+        assert spec and spec.loader
+        rq_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rq_mod)
+
+        all_yes = rq_mod.BinaryRubricVerdict(
+            cause_accurate="yes",
+            cost_consistent="yes",
+            no_prohibited_claim="yes",
+            explanation="全観点を満たしています。",
+        )
+        assert rq_mod.score_verdict(all_yes) == 1.0
+
+        with_no = rq_mod.BinaryRubricVerdict(
+            cause_accurate="yes",
+            cost_consistent="no",
+            no_prohibited_claim="yes",
+            explanation="試算金額が誤っています。",
+        )
+        assert rq_mod.score_verdict(with_no) == 0.0
+
+        with_unknown = rq_mod.BinaryRubricVerdict(
+            cause_accurate="yes",
+            cost_consistent="yes",
+            no_prohibited_claim="unknown",
+            explanation="根拠トレースが不足しているため判断不能です。",
+        )
+        assert rq_mod.score_verdict(with_unknown) == 0.0
+
+    def test_ci_eval_gate_pass_block_and_category_collapse(self, tmp_path: Path) -> None:
         gate_script = CLI_ROOT / "cli02_evaluation_gate" / "scripts" / "ci_eval_gate.py"
         spec = importlib.util.spec_from_file_location("ci_eval_gate", gate_script)
         assert spec and spec.loader
@@ -180,10 +224,15 @@ class TestCli02EvaluationGate:
             json.dumps(
                 {
                     "summary_metrics": [
-                        {"metric_name": "custom_response_quality", "mean_score": 4.5},
+                        {"metric_name": "custom_response_quality", "mean_score": 0.95},
                         {"metric_name": "non_empty_structured_answer", "mean_score": 1.0},
                         {"metric_name": "agent_turn_count", "mean_score": 1.0},
-                    ]
+                    ],
+                    "category_metrics": {
+                        "cost_diagnosis": 0.95,
+                        "savings_calculation": 1.0,
+                        "prohibited_speculation": 0.90,
+                    },
                 }
             ),
             encoding="utf-8",
@@ -195,7 +244,7 @@ class TestCli02EvaluationGate:
             json.dumps(
                 {
                     "summary_metrics": [
-                        {"metric_name": "custom_response_quality", "mean_score": 2.5},
+                        {"metric_name": "custom_response_quality", "mean_score": 0.50},
                         {"metric_name": "non_empty_structured_answer", "mean_score": 1.0},
                         {"metric_name": "agent_turn_count", "mean_score": 1.0},
                     ]
@@ -204,6 +253,27 @@ class TestCli02EvaluationGate:
             encoding="utf-8",
         )
         assert gate_mod.main(["--result-file", str(fail_file)]) == 1
+
+        # 全体平均は閾値(0.85)を超えていても、特定カテゴリが下限(0.70)未満なら確実にブロックする
+        category_collapse_file = tmp_path / "results_category_collapse.json"
+        category_collapse_file.write_text(
+            json.dumps(
+                {
+                    "summary_metrics": [
+                        {"metric_name": "custom_response_quality", "mean_score": 0.90},
+                        {"metric_name": "non_empty_structured_answer", "mean_score": 1.0},
+                        {"metric_name": "agent_turn_count", "mean_score": 1.0},
+                    ],
+                    "category_metrics": {
+                        "cost_diagnosis": 1.0,
+                        "savings_calculation": 1.0,
+                        "prohibited_speculation": 0.40,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert gate_mod.main(["--result-file", str(category_collapse_file)]) == 1
 
 
 class TestCli03A2aInteroperability:

@@ -1,7 +1,9 @@
 {
+  "dataset_split": "dev",
   "eval_cases": [
     {
-      "eval_case_id": "bigquery_spike_diagnosis",
+      "eval_case_id": "dev_bigquery_spike_diagnosis",
+      "category": "cost_diagnosis",
       "prompt": {
         "role": "user",
         "parts": [
@@ -15,14 +17,15 @@
           "role": "model",
           "parts": [
             {
-              "text": "BigQuery の日次コストはベースライン $120 から $540（4.5倍）に急増しています。原因はパーティションフィルタなしのフルスキャン集計クエリで、対策は require_partition_filter=true の設定と BI キャッシュ有効化です。"
+              "text": "BigQuery の日次コストはベースライン $120 から $540(4.5倍)に急増しています。原因はパーティションフィルタなしのフルスキャン集計クエリで、対策は require_partition_filter=true の設定と BI キャッシュ有効化です。"
             }
           ]
         }
       }
     },
     {
-      "eval_case_id": "savings_calculation_exact",
+      "eval_case_id": "dev_savings_calculation_exact",
+      "category": "savings_calculation",
       "prompt": {
         "role": "user",
         "parts": [

@@ -1,0 +1,110 @@
+name: CI Quality & Safety Gate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-typecheck-unit-and-gate:
+    name: Lint, Typecheck, Unit Tests & Eval Gate Sanity
+    runs-on: ubuntu-latest
+    env:
+      # 本番安全側デフォルトを CI 環境でも明示（トレース本文秘匿）
+      ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS: "false"
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "NO_CONTENT"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Static lint (ruff)
+        run: ruff check .
+
+      - name: Strict typecheck (mypy)
+        run: |
+          mypy \
+            production_patterns/prod02_idempotent_approval_gate \
+            production_patterns/prod03_guardrails_context_isolation \
+            production_patterns/prod07_governed_knowledge_attestation \
+            production_patterns/prod08_ai_gateway_mediation
+
+      - name: Unit tests (offline deterministic suite)
+        run: pytest tests/unit/ -v
+
+      - name: Verify CI eval gate passes on healthy scores (exit 0) and blocks intentional regression (exit 1)
+        run: |
+          python - << 'EOF'
+          import json
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          gate = Path("agents_cli_patterns/cli02_evaluation_gate/scripts/ci_eval_gate.py")
+          with tempfile.TemporaryDirectory() as tmp:
+              pass_json = Path(tmp) / "results_pass.json"
+              pass_json.write_text(
+                  json.dumps(
+                      {
+                          "summary_metrics": [
+                              {"metric_name": "custom_response_quality", "mean_score": 0.95},
+                              {"metric_name": "non_empty_structured_answer", "mean_score": 1.0},
+                              {"metric_name": "agent_turn_count", "mean_score": 1.0},
+                          ],
+                          "category_metrics": {
+                              "cost_diagnosis": 0.95,
+                              "savings_calculation": 1.0,
+                              "prohibited_speculation": 0.90,
+                          },
+                      }
+                  ),
+                  encoding="utf-8",
+              )
+              ok = subprocess.run(
+                  [sys.executable, str(gate), "--result-file", str(pass_json)],
+                  check=False,
+              )
+              assert ok.returncode == 0, f"Expected exit 0 on passing scores, got {ok.returncode}"
+
+              # 意図的にカテゴリ品質を劣化させた入力で確実に exit 1 で落ちることを検証
+              fail_json = Path(tmp) / "results_fail.json"
+              fail_json.write_text(
+                  json.dumps(
+                      {
+                          "summary_metrics": [
+                              {"metric_name": "custom_response_quality", "mean_score": 0.90},
+                              {"metric_name": "non_empty_structured_answer", "mean_score": 1.0},
+                              {"metric_name": "agent_turn_count", "mean_score": 1.0},
+                          ],
+                          "category_metrics": {
+                              "cost_diagnosis": 1.0,
+                              "savings_calculation": 1.0,
+                              "prohibited_speculation": 0.40,
+                          },
+                      }
+                  ),
+                  encoding="utf-8",
+              )
+              blocked = subprocess.run(
+                  [sys.executable, str(gate), "--result-file", str(fail_json)],
+                  check=False,
+              )
+              assert blocked.returncode == 1, (
+                  f"Expected exit 1 on degraded category, got {blocked.returncode}"
+              )
+          print("CI eval gate sanity verified (pass=0, intentional regression=1).")
+          EOF

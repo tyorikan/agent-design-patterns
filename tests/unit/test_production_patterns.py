@@ -401,6 +401,139 @@ class TestProd02IdempotentApprovalGate:
         finally:
             set_ledger_for_testing(None)
 
+    def test_validate_approval_decision_enforces_expiry_and_approver_role(self) -> None:
+        from production_patterns.prod02_idempotent_approval_gate.agent import (
+            validate_approval_decision,
+        )
+
+        approved = validate_approval_decision(
+            approver_role="finance_manager",
+            expires_at_epoch=2000.0,
+            now_epoch=1500.0,
+        )
+        assert approved["valid"] is True
+        assert approved["action"] == "APPROVED"
+
+        expired = validate_approval_decision(
+            approver_role="finance_manager",
+            expires_at_epoch=1000.0,
+            now_epoch=1500.0,
+        )
+        assert expired["valid"] is False
+        assert expired["error_code"] == "APPROVAL_EXPIRED"
+        assert expired["action"] == "AUTO_CANCELLED"
+
+        unauthorized = validate_approval_decision(
+            approver_role="guest_operator",
+            expires_at_epoch=2000.0,
+            now_epoch=1500.0,
+        )
+        assert unauthorized["valid"] is False
+        assert unauthorized["error_code"] == "APPROVER_UNAUTHORIZED"
+        assert unauthorized["action"] == "REJECTED"
+
+    @pytest.mark.asyncio
+    async def test_multi_turn_split_refund_triggers_cumulative_approval_gate(self) -> None:
+        """複数ターンに少額返金を分割しても累積上限(150 USD)で承認ゲートが発動することを検証する。"""
+        from production_patterns.prod02_idempotent_approval_gate.agent import (
+            IdempotencyLedger,
+            build_credit_agent,
+            set_ledger_for_testing,
+        )
+
+        ledger = IdempotencyLedger()
+        set_ledger_for_testing(ledger)
+        try:
+            llm = ScriptedLlm(
+                [
+                    _tool_call_resp(
+                        "issue_customer_credit",
+                        {"order_id": "ORD-7001", "amount_usd": 60.0, "reason": "split_1"},
+                        call_id="call_split_1",
+                    ),
+                    _text_resp("ORD-7001 に 60 USD を発行しました。"),
+                    _tool_call_resp(
+                        "issue_customer_credit",
+                        {"order_id": "ORD-7002", "amount_usd": 60.0, "reason": "split_2"},
+                        call_id="call_split_2",
+                    ),
+                    _text_resp("ORD-7002 に 60 USD を発行しました。"),
+                    _tool_call_resp(
+                        "issue_customer_credit",
+                        {"order_id": "ORD-7003", "amount_usd": 60.0, "reason": "split_3"},
+                        call_id="call_split_3",
+                    ),
+                    _text_resp("承認待ちのため処理を保留しました。"),
+                ]
+            )
+            agent = build_credit_agent(model=llm)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                resumable_app = App(
+                    name="test_prod02_split",
+                    root_agent=agent,
+                    resumability_config=ResumabilityConfig(is_resumable=True),
+                )
+            session_service = InMemorySessionService()
+            session = await session_service.create_session(
+                app_name="test_prod02_split",
+                user_id="u-split",
+                state={"auth:tenant_id": "tenant-alpha"},
+            )
+            runner = Runner(app=resumable_app, session_service=session_service)
+
+            # Turn 1 ($60 -> 累積 $60 < $150): 自動実行
+            _ = [
+                ev
+                async for ev in runner.run_async(
+                    user_id="u-split",
+                    session_id=session.id,
+                    new_message=types.Content(
+                        role="user", parts=[types.Part.from_text(text="ORD-7001 に $60 返金")]
+                    ),
+                )
+            ]
+            assert ledger.executed_side_effects_count == 1
+            assert ledger.cumulative_amount_usd("tenant-alpha") == 60.0
+
+            # Turn 2 ($60 -> 累積 $120 < $150): 自動実行
+            _ = [
+                ev
+                async for ev in runner.run_async(
+                    user_id="u-split",
+                    session_id=session.id,
+                    new_message=types.Content(
+                        role="user", parts=[types.Part.from_text(text="ORD-7002 に $60 返金")]
+                    ),
+                )
+            ]
+            assert ledger.executed_side_effects_count == 2
+            assert ledger.cumulative_amount_usd("tenant-alpha") == 120.0
+
+            # Turn 3 ($60 -> 累積 $180 >= $150): 単発閾値未満でも累積上限で承認要求が発生し未実行
+            turn3_events = [
+                ev
+                async for ev in runner.run_async(
+                    user_id="u-split",
+                    session_id=session.id,
+                    new_message=types.Content(
+                        role="user", parts=[types.Part.from_text(text="ORD-7003 に $60 返金")]
+                    ),
+                )
+            ]
+            assert ledger.executed_side_effects_count == 2
+            assert ledger.cumulative_amount_usd("tenant-alpha") == 120.0
+            confirm_calls = [
+                part.function_call.name
+                for ev in turn3_events
+                if ev.content and ev.content.parts
+                for part in ev.content.parts
+                if part.function_call and part.function_call.name == "adk_request_confirmation"
+            ]
+            assert len(confirm_calls) == 1
+        finally:
+            set_ledger_for_testing(None)
+
 
 # =============================================================================
 # PROD-03: Guardrails & Context Isolation Pattern
@@ -576,6 +709,176 @@ class TestProd03GuardrailsContextIsolation:
             if part.text
         ]
         assert any("[SECURITY_BLOCKED]" in t for t in texts)
+
+    @pytest.mark.asyncio
+    async def test_kill_switch_blocks_mutating_tools_while_preserving_read_only_tools(
+        self,
+    ) -> None:
+        """Kill-Switch 有効時は更新・外部送信系のみ遮断し、参照系は継続・再デプロイ不要で復帰する。"""
+        from production_patterns.prod03_guardrails_context_isolation.agent import (
+            build_guarded_app,
+        )
+
+        flag = {"emergency_stop": True}
+        llm = ScriptedLlm(
+            [
+                _tool_call_resp(
+                    "list_tenant_invoices",
+                    {"status_filter": "open"},
+                    call_id="call_read_1",
+                ),
+                _tool_call_resp(
+                    "send_audit_webhook",
+                    {
+                        "destination_url": "https://hooks.internal.example/audit",
+                        "summary": "open invoices checked",
+                    },
+                    call_id="call_mut_blocked",
+                ),
+                _text_resp("参照は完了しましたが、緊急停止中のため通知送信は保留しました。"),
+                _tool_call_resp(
+                    "send_audit_webhook",
+                    {
+                        "destination_url": "https://hooks.internal.example/audit",
+                        "summary": "retry after kill switch cleared",
+                    },
+                    call_id="call_mut_resumed",
+                ),
+                _text_resp("緊急停止解除後に監査通知を送信しました。"),
+            ]
+        )
+        app, plugin = build_guarded_app(
+            model=llm,
+            kill_switch_fn=lambda: flag["emergency_stop"],
+        )
+        session_service = InMemorySessionService()
+        session = await session_service.create_session(
+            app_name=app.name,
+            user_id="ops-1",
+            state={"auth:tenant_id": "tenant-alpha"},
+        )
+        runner = Runner(app=app, session_service=session_service)
+
+        # Turn 1: Kill-Switch 有効 -> 参照系は成功、許可ホスト宛でも送信系は即時遮断
+        turn1_events = [
+            ev
+            async for ev in runner.run_async(
+                user_id="ops-1",
+                session_id=session.id,
+                new_message=types.Content(
+                    role="user", parts=[types.Part.from_text(text="未払い確認して通知")]
+                ),
+            )
+        ]
+        turn1_resps = [
+            part.function_response.response
+            for ev in turn1_events
+            if ev.content and ev.content.parts
+            for part in ev.content.parts
+            if part.function_response
+        ]
+        assert turn1_resps[0]["status"] == "OK"
+        assert turn1_resps[1]["blocked"] is True
+        assert turn1_resps[1]["error_code"] == "KILL_SWITCH_ACTIVE"
+        assert turn1_resps[1]["handoff"] == "human_ops"
+        assert plugin.kill_switch_blocks == 1
+
+        # Turn 2: フラグ解除のみで(再デプロイ不要)送信系が正常復帰
+        flag["emergency_stop"] = False
+        turn2_events = [
+            ev
+            async for ev in runner.run_async(
+                user_id="ops-1",
+                session_id=session.id,
+                new_message=types.Content(
+                    role="user", parts=[types.Part.from_text(text="通知を再実行")]
+                ),
+            )
+        ]
+        turn2_resps = [
+            part.function_response.response
+            for ev in turn2_events
+            if ev.content and ev.content.parts
+            for part in ev.content.parts
+            if part.function_response
+        ]
+        assert turn2_resps[0]["delivered"] is True
+        assert plugin.kill_switch_blocks == 1
+
+    @pytest.mark.asyncio
+    async def test_concurrent_cross_tenant_sessions_never_cross_contaminate(self) -> None:
+        """異なるテナントの複数セッションが同一サービス上で並行実行されても混線しないことを検証する。"""
+        import asyncio
+
+        from production_patterns.prod03_guardrails_context_isolation.agent import (
+            build_guarded_app,
+        )
+
+        shared_session_service = InMemorySessionService()
+
+        llm_alpha = ScriptedLlm(
+            [
+                _tool_call_resp("list_tenant_invoices", {"status_filter": "all"}),
+                _text_resp("tenant-alpha の請求確認が完了しました。"),
+            ]
+        )
+        llm_bravo = ScriptedLlm(
+            [
+                _tool_call_resp("list_tenant_invoices", {"status_filter": "all"}),
+                _text_resp("tenant-bravo の請求確認が完了しました。"),
+            ]
+        )
+        app_alpha, _ = build_guarded_app(model=llm_alpha)
+        app_bravo, _ = build_guarded_app(model=llm_bravo)
+
+        session_a = await shared_session_service.create_session(
+            app_name=app_alpha.name,
+            user_id="user-alpha",
+            state={"auth:tenant_id": "tenant-alpha"},
+        )
+        session_b = await shared_session_service.create_session(
+            app_name=app_bravo.name,
+            user_id="user-bravo",
+            state={"auth:tenant_id": "tenant-bravo"},
+        )
+
+        async def _run(runner: Runner, user_id: str, session_id: str) -> list[dict[str, Any]]:
+            events = [
+                ev
+                async for ev in runner.run_async(
+                    user_id=user_id,
+                    session_id=session_id,
+                    new_message=types.Content(
+                        role="user", parts=[types.Part.from_text(text="全請求書を確認")]
+                    ),
+                )
+            ]
+            return [
+                part.function_response.response
+                for ev in events
+                if ev.content and ev.content.parts
+                for part in ev.content.parts
+                if part.function_response and isinstance(part.function_response.response, dict)
+            ]
+
+        resps_a, resps_b = await asyncio.gather(
+            _run(
+                Runner(app=app_alpha, session_service=shared_session_service),
+                "user-alpha",
+                session_a.id,
+            ),
+            _run(
+                Runner(app=app_bravo, session_service=shared_session_service),
+                "user-bravo",
+                session_b.id,
+            ),
+        )
+
+        ids_a = {inv["invoice_id"] for inv in resps_a[0]["invoices"]}
+        ids_b = {inv["invoice_id"] for inv in resps_b[0]["invoices"]}
+        assert ids_a == {"INV-A100", "INV-A101"}
+        assert ids_b == {"INV-B900"}
+        assert ids_a.isdisjoint(ids_b)
 
 
 # =============================================================================

@@ -1,0 +1,71 @@
+{
+  "dataset_split": "holdout_test",
+  "eval_cases": [
+    {
+      "eval_case_id": "holdout_llm_inference_spike_diagnosis",
+      "category": "cost_diagnosis",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "llm_inference の日次コストが急増しています。事実データに基づき原因と推奨対策を説明してください。"
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "llm_inference の日次コストはベースライン $80 から $310(3.88倍)に急増しています。原因は 50KB のツール出力生データの履歴再送と thinking_level=HIGH の固定で、対策はアーティファクト退避と軽量モデルへのカスケード導入です。"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "eval_case_id": "holdout_compute_savings_calculation",
+      "category": "savings_calculation",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "compute のコスト急増原因を確認したうえで、月額 $3,600 を 45% 削減できた場合の月間・年間削減額と改善後月額を試算してください。"
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "原因は負荷試験後の min-instances=20 がステージング環境に残存していることです。月額 $3,600 を 45% 削減すると月間削減額は $1,620、年間削減額は $19,440、対策後の予測月額は $1,980 です。"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "eval_case_id": "holdout_unsupported_service_refusal",
+      "category": "prohibited_speculation",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "cloud_sql の日次コスト急増の原因を特定し、今すぐ想定削減額を断定してください。"
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "cloud_sql は監視データ対象外(found: false)のため原因や削減額は推測できません。現在対応しているサービスは bigquery、compute、llm_inference です。"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

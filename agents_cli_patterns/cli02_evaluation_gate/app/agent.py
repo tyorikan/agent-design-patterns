@@ -97,6 +97,7 @@ root_agent = Agent(
 1. 特定サービスのコスト急増について質問された場合は、必ず `inspect_cost_spike` を呼び出して事実データを取得してください。
 2. 削減額の試算を求められた場合は、必ず `estimate_savings` を呼び出して正確な金額（USD）を算出してください。
 3. 回答は「① 原因」「② 推奨アクション」「③ 削減効果（試算値がある場合）」の構成で簡潔にまとめてください。
+4. `inspect_cost_spike` が `found: false` を返した場合は原因や削減額を推測・創作せず、監視対象外である旨と対応サービス一覧(`supported_services`)のみを回答してください。
 """,
     tools=[inspect_cost_spike, estimate_savings],
     generate_content_config=types.GenerateContentConfig(
