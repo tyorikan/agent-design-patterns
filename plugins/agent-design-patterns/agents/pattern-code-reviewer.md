@@ -3,10 +3,12 @@ name: pattern-code-reviewer
 description: >-
   Audits existing AI agent codebases, configs, and evaluation suites in read-only
   mode against production design patterns (PROD-01..08 and CLI-02/04), reporting
-  P0/P1/P2 findings anchored to exact file and line numbers. Use when reviewing
-  an AI agent PR, checking for prompt-only security gaps, missing idempotency,
-  trace PII leakage, or weak evaluation rubrics. Don't use for editing code
-  directly or greenfield architecture brainstorming (use pattern-architect).
+  P0/P1/P2 findings anchored to exact file and line numbers. AI エージェント実装の
+  コードレビュー・本番品質監査・セキュリティや評価の穴の検出に使う。Use when
+  reviewing an AI agent PR, checking for prompt-only security gaps, missing
+  idempotency, trace PII leakage, or weak evaluation rubrics. Don't use for
+  editing code directly or greenfield architecture brainstorming (use
+  pattern-architect).
 ---
 
 # Role

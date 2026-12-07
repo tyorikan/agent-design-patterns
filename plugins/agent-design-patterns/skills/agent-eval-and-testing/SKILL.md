@@ -4,10 +4,12 @@ description: >-
   Guides AI agent testing strategy, offline deterministic unit tests, binary
   Yes/No/Unknown LLM-as-a-Judge rubrics, Dev/Holdout dataset separation,
   outcome state evaluation (pass^k), multi-turn adversarial testing, and CI
-  quality gates with per-category regression detection. Use when designing test
-  suites, building evaluation pipelines, fixing flaky LLM assertions, or adding
-  release quality gates. Don't use for runtime security guardrails (use
-  agent-production-hardening) or architecture selection (use agent-pattern-selector).
+  quality gates with per-category regression detection. AI エージェントのテスト設計・
+  評価データセット・二値ルーブリック・LLM-as-a-Judge・pass^k・CI 品質ゲート構築に使う。
+  Use when designing test suites, building evaluation pipelines, fixing flaky LLM
+  assertions, or adding release quality gates. Don't use for runtime security
+  guardrails (use agent-production-hardening) or architecture selection (use
+  agent-pattern-selector).
 ---
 
 # AI Agent Evaluation & Testing ガイド
@@ -54,3 +56,5 @@ python scripts/ci_eval_gate.py --result-file path/to/results.json --min-category
 - **ループ系での `is_final_response()` 欠落**: `Workflow` の反復サイクルでは最終イベントで `is_final_response()` が `True` にならない場合がある。全イベントからテキストと `event.author` トラジェクトリを収集するヘルパーを使う。
 - **複数パターンの `sys.modules` 衝突**: 同一名モジュール(`agent.py`)を複数読み込むテストは `importlib.util.spec_from_file_location` で一意なモジュール名を付けて独立ロードする。
 - **並行セッション非混線テスト**: 同一の `SessionService` 上で複数テナント・複数ユーザーのセッションを `asyncio.gather` で同時実行し、レスポンスとセッション状態が交差しないことを必ず単体テストで検証する。
+
+`ScriptedLlm`・`BinaryRubricVerdict`・無偏 `pass^k`・並行セッション隔離テストの実装テンプレートは [references/eval-recipes.md](./references/eval-recipes.md) を参照してください。

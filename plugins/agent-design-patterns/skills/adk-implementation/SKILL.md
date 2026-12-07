@@ -5,6 +5,7 @@ description: >-
   LlmAgent, Workflow graph edges (Sequential, Parallel with JoinNode, conditional
   cycles via @node routers), App(plugins=[...]) cross-cutting BasePlugin hooks,
   ResumabilityConfig, model tiering, and regional/global endpoint separation.
+  Google ADK Python 2.x 実装・Workflow 構築・BasePlugin・認証・環境設定に使う。
   Use when writing or refactoring Google ADK Python 2.x code or setting up ADK
   environments. Don't use for framework-agnostic pattern selection (use
   agent-pattern-selector) or A2A/container deployment (use agent-interop-and-deploy).
@@ -50,4 +51,4 @@ pipeline = Workflow(
 | 軽量・高速 | カスケード初段・定型分類 | `FAST_MODEL=gemini-3.5-flash-lite` |
 | 最上位推論 | 難問エスカレーション・複雑計画 | `ESCALATION_MODEL=gemini-4-carbon` |
 
-認証・エンドポイント分離・トレース秘匿・CLI ツール分離の詳細手順は [references/runtime-and-auth.md](./references/runtime-and-auth.md) を参照してください。
+認証・エンドポイント分離・トレース秘匿・CLI ツール分離の詳細手順は [references/runtime-and-auth.md](./references/runtime-and-auth.md) を、検証済み実装テンプレート(`Workflow`・`@node` ルーター・`App(plugins=...)`・全イベント収集)は [references/adk-recipes.md](./references/adk-recipes.md) を参照してください。

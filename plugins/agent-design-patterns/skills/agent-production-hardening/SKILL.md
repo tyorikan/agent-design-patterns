@@ -5,10 +5,11 @@ description: >-
   PROD-01 through PROD-08: contract execution, idempotent approval gates with
   cumulative anti-splitting, context isolation with kill-switch, model cascade,
   state evaluation, context compaction and budget circuit breakers, governed
-  knowledge attestation (OKF v0.3), and AI Gateway mediation. Use when hardening
-  an AI agent for production or implementing safety, reliability, or cost controls.
-  Don't use for basic orchestration selection (use agent-pattern-selector) or
-  read-only audits (use pattern-code-reviewer).
+  knowledge attestation (OKF v0.3), and AI Gateway mediation. 本番化・セキュリティ強化・
+  冪等性・人間承認(HITL)・ガードレール・緊急停止(Kill-Switch)・予算制御・AI Gateway 実装に使う。
+  Use when hardening an AI agent for production or implementing safety, reliability,
+  or cost controls. Don't use for basic orchestration selection (use
+  agent-pattern-selector) or read-only audits (use pattern-code-reviewer).
 ---
 
 # AI Agent Production Hardening レシピ集 (`PROD-01〜08`)
@@ -51,7 +52,7 @@ At-Least-Once 実行(リトライ・中断再開)でも二重実行と承認回�
    - モデル出力後: 残存 PII/シークレットの再マスク
 3. **Kill-Switch (再デプロイ不要の緊急停止)**: 動的フラグ関数(`kill_switch_fn`)が有効な場合、更新・外部送信ツール(`MUTATING_TOOLS`)のみを `KILL_SWITCH_ACTIVE` (`handoff: "human_ops"`)で遮断し、参照系機能は継続させる。
 
-プラットフォーム固有の制約(Model Armor の非検査領域・ADK Tool Confirmation の永続セッション制約・DB RLS)は [references/platform-caveats.md](./references/platform-caveats.md) を必ず確認してください。
+プラットフォーム固有の制約(Model Armor の非検査領域・ADK Tool Confirmation の永続セッション制約・DB RLS)は [references/platform-caveats.md](./references/platform-caveats.md) を、そのまま流用できる最小実装テンプレートは [references/code-recipes.md](./references/code-recipes.md) を参照してください。
 
 ## 4. Model Cascade と審査バイアス補正 (`PROD-04`)
 

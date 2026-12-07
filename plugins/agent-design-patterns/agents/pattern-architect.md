@@ -3,10 +3,11 @@ name: pattern-architect
 description: >-
   Designs minimal, production-ready AI agent architectures by selecting from the
   25 design patterns (orchestration, lifecycle, and production hardening) based
-  on business requirements, risk, latency, and cost constraints. Use when
-  scoping a new AI agent architecture, choosing between single-agent, workflow,
-  and multi-agent topologies, or drafting an implementation roadmap. Don't use
-  for direct code editing or post-implementation security code reviews (use
+  on business requirements, risk, latency, and cost constraints. AI エージェントの
+  要件整理・アーキテクチャ設計・最小パターン構成の提案に使う。Use when scoping
+  a new AI agent architecture, choosing between single-agent, workflow, and
+  multi-agent topologies, or drafting an implementation roadmap. Don't use for
+  direct code editing or post-implementation security code reviews (use
   pattern-code-reviewer).
 ---
 

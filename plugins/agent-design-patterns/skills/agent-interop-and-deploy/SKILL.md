@@ -4,10 +4,11 @@ description: >-
   Guides A2A (Agent-to-Agent) protocol interoperability, Protocol-based RAG
   retriever abstraction, non-root containerization with /healthz and trace
   redaction defaults, and deployment to Agent Runtime or Cloud Run via
-  agents-cli. Use when exposing an agent via A2A, decoupling search backends,
-  writing production Dockerfiles, or deploying agents. Don't use for internal
-  orchestration graphs (use adk-implementation) or safety guardrails (use
-  agent-production-hardening).
+  agents-cli. A2A 連携・RAG 検索抽象化・Dockerfile コンテナ化・Agent Runtime や
+  Cloud Run へのデプロイに使う。Use when exposing an agent via A2A, decoupling
+  search backends, writing production Dockerfiles, or deploying agents. Don't
+  use for internal orchestration graphs (use adk-implementation) or safety
+  guardrails (use agent-production-hardening).
 ---
 
 # A2A Interoperability & Production Deployment ガイド

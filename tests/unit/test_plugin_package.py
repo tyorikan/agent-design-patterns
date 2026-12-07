@@ -76,13 +76,21 @@ class TestPluginPackage:
         actual_skills = {p.name for p in skills_dir.iterdir() if p.is_dir()}
         assert actual_skills == expected_skills
 
+        rel_link_re = re.compile(r"\]\(\./([^)]+)\)")
         for skill_name in sorted(expected_skills):
             skill_md = skills_dir / skill_name / "SKILL.md"
             assert skill_md.is_file()
             fm, body = _split_frontmatter(skill_md)
             assert fm.get("name") == skill_name
-            assert isinstance(fm.get("description"), str) and len(fm["description"].strip()) >= 30
+            desc = fm.get("description")
+            assert isinstance(desc, str) and len(desc.strip()) >= 30
+            # 日英どちらのプロンプトでも発火できるよう日本語キーワード併記を保証
+            assert re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", desc)
             assert len(body.strip()) >= 200
+            for rel_target in rel_link_re.findall(body):
+                assert (skill_md.parent / rel_target).is_file(), (
+                    f"Broken relative link ./{rel_target} in {skill_md}"
+                )
 
         # Zip/Git 導入時に拒否されるためプラグイン内にシンボリックリンクを含めない
         for path in PLUGIN_DIR.rglob("*"):
@@ -98,7 +106,9 @@ class TestPluginPackage:
             agent_md = agents_dir / f"{agent_name}.md"
             fm, body = _split_frontmatter(agent_md)
             assert fm.get("name") == agent_name
-            assert isinstance(fm.get("description"), str) and len(fm["description"].strip()) >= 30
+            desc = fm.get("description")
+            assert isinstance(desc, str) and len(desc.strip()) >= 30
+            assert re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", desc)
             # Antigravity と Claude Code で語彙が衝突するフィールドを置かない
             assert "tools" not in fm
             assert "model" not in fm

@@ -3,9 +3,10 @@ name: agent-pattern-selector
 description: >-
   Selects the minimal, appropriate AI agent architecture from 25 design patterns
   across orchestration (Track 1), development lifecycle (Track 2), and production
-  hardening (Track 3). Use when designing a new AI agent, choosing between single
-  agent, workflow, or multi-agent topologies, combining production safety patterns,
-  or evaluating architecture tradeoffs. Don't use for framework-specific SDK syntax
+  hardening (Track 3). AI エージェントの設計・デザインパターン選定・構成比較・
+  シングル/ワークフロー/マルチエージェントの選び方に使う。Use when designing a
+  new AI agent, choosing topologies, combining production safety patterns, or
+  evaluating architecture tradeoffs. Don't use for framework-specific SDK syntax
   (use adk-implementation) or code-only security audits (use pattern-code-reviewer).
 ---
 
