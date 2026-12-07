@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agent-design-patterns",
+  "displayName": "AI Agent Design Patterns",
+  "version": "1.0.0",
+  "description": "Select, implement, test, and harden production AI agents using 25 architectural design patterns across orchestration, lifecycle evaluation gates, and production safety controls.",
+  "logo": "assets/logo.svg",
+  "category": "agents",
+  "keywords": [
+    "ai-agents",
+    "design-patterns",
+    "google-adk",
+    "a2a",
+    "evaluation",
+    "production-hardening",
+    "guardrails",
+    "ai-gateway"
+  ],
+  "author": {
+    "name": "tyorikan",
+    "url": "https://github.com/tyorikan"
+  },
+  "homepage": "https://github.com/tyorikan/agent-design-patterns",
+  "repository": "https://github.com/tyorikan/agent-design-patterns",
+  "license": "Apache-2.0",
+  "suggestedPrompts": [
+    "Select the minimal set of AI agent design patterns for my requirements",
+    "Harden my agent with idempotent approval gates, context isolation, and a kill-switch",
+    "Review my AI agent implementation for production anti-patterns and evaluation gaps"
+  ]
+}

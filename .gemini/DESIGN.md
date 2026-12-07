@@ -4,14 +4,14 @@
 
 ```
 agent-design-patterns/
-├── .agents/skills/                  # スキル定義（AI 駆動開発の知識ベース）
-│   ├── adk-python/SKILL.md          # ADK Python 実装スキル
-│   ├── agent-design-patterns/SKILL.md  # デザインパターン選択ガイド
-│   ├── a2a-protocol/SKILL.md        # A2A プロトコルスキル
-│   ├── vertex-ai-adk-setup/SKILL.md # セットアップスキル
-│   ├── adk-testing-debugging/SKILL.md  # テスト・デバッグスキル
-│   ├── agentic-pipeline/SKILL.md    # PGE 自律コード生成パイプラインスキル
-│   └── ai-agent-testing-strategy/SKILL.md  # AI エージェントテスト戦略スキル
+├── .claude-plugin/marketplace.json  # Claude Code マーケットプレイス定義
+├── .agents/plugins.json             # リポジトリ直開き用の自動検出ブリッジ
+├── plugins/agent-design-patterns/   # Antigravity / Claude Code 両対応プラグイン正本
+│   ├── plugin.json                  # Agent Plugins 1.0.0 準拠マニフェスト
+│   ├── .claude-plugin/plugin.json   # Claude Code プラグインマニフェスト
+│   ├── rules/AGENTS.md              # 普遍安全不変条件 + スキル案内
+│   ├── skills/                      # 5 つの責務別スキル (Progressive Disclosure)
+│   └── agents/                      # 設計・監査の専門サブエージェント 2 本
 │
 ├── shared/                          # 共通ライブラリ
 │   ├── __init__.py

@@ -35,7 +35,7 @@ pip install -e ".[dev]"
 ### 実行方法
 
 ```bash
-# 1. Lv.1 ユニットテスト（外部 API 通信なし・全 3 トラック 143 テストを約 6 秒で検証）
+# 1. Lv.1 ユニットテスト（外部 API 通信なし・全 3 トラック + プラグイン構成 147 テストを約 5 秒で検証）
 .venv/bin/pytest tests/unit/ -v
 
 # 2. 各パターンのデモ実行（GOOGLE_CLOUD_PROJECT 設定時）
@@ -49,6 +49,21 @@ docker compose up
 # 4. Lv.2 実モデル統合テスト（Google Cloud ADC 認証済みの端末で実行）
 .venv/bin/pytest tests/integration/ -v
 ```
+
+### Antigravity / Claude Code プラグインとして導入する
+
+ご自身の別リポジトリでデザインパターン選定・本番ハードニング・二値評価ゲート・ADK 2.x 実装を支援させたい場合は、同梱の [`plugins/agent-design-patterns/`](plugins/agent-design-patterns/) をそのままプラグイン導入できます。
+
+```bash
+# Antigravity CLI (agy 1.3.2+)
+agy plugin install https://github.com/tyorikan/agent-design-patterns
+
+# Claude Code
+claude plugin marketplace add tyorikan/agent-design-patterns
+claude plugin install agent-design-patterns@tyorikan-agent-patterns
+```
+
+*(このリポジトリ自体をクローンして Antigravity / Jetski で開いた場合は、`.agents/plugins.json` により同じプラグインが自動認識されます。)*
 
 ---
 
