@@ -40,7 +40,8 @@ jobs:
             production_patterns/prod02_idempotent_approval_gate \
             production_patterns/prod03_guardrails_context_isolation \
             production_patterns/prod07_governed_knowledge_attestation \
-            production_patterns/prod08_ai_gateway_mediation
+            production_patterns/prod08_ai_gateway_mediation \
+            production_patterns/prod09_calibrated_decision_routing
 
       - name: Unit tests (offline deterministic suite)
         run: pytest tests/unit/ -v

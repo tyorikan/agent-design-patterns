@@ -120,4 +120,4 @@ PYTHONPATH=. .venv/bin/python production_patterns/prod08_ai_gateway_mediation/de
 
 ## 次のステップ
 
-→ **[Production Patterns 一覧に戻る](../README.md)**: 全 8つの本番運用デザインパターンの全体像と組み合わせ方を確認する
+→ **[PROD-09: Calibrated Decision & Confidence-Gated Routing パターン](../prod09_calibrated_decision_routing/)**: 決定論プリフィルタ、出力トークン 0 の単一パス多軸分類、信頼度・マージンゲートによる保留、主応答 1 本＋副作用シンクの動的 Fan-Out、および `AuditedRetryingClassifier` による監査・再試行を学ぶ

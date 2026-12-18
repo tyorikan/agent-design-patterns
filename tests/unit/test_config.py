@@ -31,6 +31,8 @@ class TestEnvExample:
             "DEFAULT_MODEL=gemini-4-hydrogen",
             "FAST_MODEL=gemini-3.5-flash-lite",
             "ESCALATION_MODEL=gemini-4-carbon",
+            "DECISION_MODEL=gemini-decision-2",
+            "DECISION_LOCATION=global",
             "ADK_MAX_LLM_CALLS=500",
         ]
         for key in required_keys:
@@ -54,6 +56,8 @@ class TestSettings:
         assert settings.default_model == "gemini-4-hydrogen"
         assert settings.fast_model == "gemini-3.5-flash-lite"
         assert settings.escalation_model == "gemini-4-carbon"
+        assert settings.decision_model == "gemini-decision-2"
+        assert settings.decision_location == "global"
         assert settings.thinking_level == "MEDIUM"
         assert settings.adk_max_llm_calls == 500
 
@@ -134,3 +138,14 @@ class TestSettings:
         monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "False")
         s = Settings(google_cloud_project="unit-test-project", _env_file=None)  # type: ignore[call-arg]
         assert s.google_genai_use_enterprise is False
+
+    def test_rejects_single_region_decision_location(self) -> None:
+        """Decisions API 非対応の単一リージョンが事前拒否されることを確認。"""
+        from shared.config import Settings
+
+        assert Settings(google_cloud_project="unit-test-project", decision_location="US").decision_location == "us"
+        with pytest.raises(ValidationError, match="decision_location"):
+            Settings(
+                google_cloud_project="unit-test-project",
+                decision_location="asia-northeast1",
+            )

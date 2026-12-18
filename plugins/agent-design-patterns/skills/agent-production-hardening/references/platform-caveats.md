@@ -33,3 +33,10 @@ CREATE POLICY tenant_isolation_policy ON tenant_invoices
 
 - **シークレット管理**: API キーや DB 資格情報はコード・平文環境変数に直書きせず、Secret Manager(`SecretManagerServiceClient` / `access_secret_version`)経由で実行時に取得し、参照専用・更新系でサービスアカウントを分離します。
 - **セッション・メモリ TTL**: 永続セッションや長期メモリには有効期限(TTL)とユーザー削除要求に応じた削除手順を必ず設計します。
+
+## 5. 校正済み分類器 (Decisions API / ADK `ClassifierNode`) の制約
+
+- **Preview / 実験的ステータス**: `gemini-decision-2` は Preview 提供(SLA なし)、ADK の `google.adk.labs.classifiers` は実験的機能(`UserWarning` 送出)です。厳格な SLA やデータレジデンシーが必須の本番では `BaseClassifier` を GA の `LlmClassifier` 等へ差し替えます。
+- **リージョン・データ保持の制約**: Preview で利用可能なのは `global` / `us` / `eu` のみで、`asia-northeast1` 等の単一リージョンは `HTTP 404` になります。`us` / `eu`(Priority PayGo 含む)でも Preview 中はデータレジデンシー保証がありません。またマルチモーダル入力の派生トークンは最大 24 時間インメモリキャッシュされ、ゼロデータ保持(ZDR)非対応です(テキストのみは対象外)。
+- **Context Caching 非対応と損益分岐**: Context Caching・CMEK・Batch inference・Provisioned Throughput・Count Tokens API・Thinking・理由文生成は非対応です。長大な固定コンテキストを毎回 1 問だけ投げる用途ではキャッシュ読込対応モデルと単価が逆転し得るため、1 リクエスト 1〜1,000 問の共有 prefill にまとめて使います。
+- **単独セキュリティ境界にしない**: 敵対的テキストで特に順序スコア(`Score`)の確率分布が崩れる場合があるため、不可逆操作の最終認可は必ず決定論ルール・人間承認(`PROD-02`)・セッション束縛隔離(`PROD-03`)で強制します。

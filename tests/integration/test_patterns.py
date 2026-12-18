@@ -638,3 +638,43 @@ class TestProductionPatternsIntegration:
         assert summary["succeeded"] >= 1
         assert summary["total_input_tokens"] > 0
         assert summary["total_output_tokens"] > 0
+
+    @pytest.mark.asyncio
+    async def test_prod09_calibrated_decision_routing(self):
+        from google.adk.runners import Runner
+        from google.adk.sessions import InMemorySessionService
+        from google.genai import types
+
+        mod = load_production_pattern_agent("prod09_calibrated_decision_routing")
+        routing_app, audit_log = mod.build_calibrated_routing_app()
+        ss = InMemorySessionService()
+        runner = Runner(app=routing_app, session_service=ss)
+        try:
+            s = await ss.create_session(app_name=routing_app.name, user_id="it_user")
+            last_out = ""
+            async for ev in runner.run_async(
+                user_id="it_user",
+                session_id=s.id,
+                new_message=types.Content(
+                    role="user",
+                    parts=[
+                        types.Part.from_text(
+                            text="本番環境で全ユーザーが500エラーでログインできません。至急調査してください。"
+                        )
+                    ],
+                ),
+            ):
+                if ev.output is not None:
+                    last_out = str(ev.output)
+            final_s = await ss.get_session(
+                app_name=routing_app.name, user_id="it_user", session_id=s.id
+            )
+            assert final_s is not None
+            parsed = json.loads(last_out)
+            assert parsed["assigned_route"] == "technical"
+            assert final_s.state.get("alert:urgent_sent") is True
+            assert len(audit_log) == 1
+            assert audit_log[0].outcome == "ok"
+            assert audit_log[0].configured_model == "gemini-decision-2"
+        finally:
+            await runner.close()

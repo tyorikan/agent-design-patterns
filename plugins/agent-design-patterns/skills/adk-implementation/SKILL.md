@@ -13,7 +13,7 @@ description: >-
 
 # Google ADK Python 2.x 実装規約スキル
 
-Google ADK Python `2.13+` (`google-adk`) でデザインパターンを安全かつ保守しやすく実装するための規約です。
+Google ADK Python `2.17+` (`google-adk`) でデザインパターンを安全かつ保守しやすく実装するための規約です。
 
 ## 1. 核となる ADK 2.x プリミティブ
 
@@ -40,6 +40,10 @@ pipeline = Workflow(
 4. **承認ゲートの選択基準**:
    - 単一プロセス・メモリセッションでのデモは `FunctionTool(..., require_confirmation=predicate)` が使える。
    - 永続セッション(`DatabaseSessionService` / `VertexAiSessionService`)を使う本番では `Tool Confirmation` が非対応のため、`Workflow` の `@node(require_confirmation=..., rerun_on_resume=True)` / `RequestInput` または外部 DB 承認テーブルを採用する。
+5. **`ClassifierNode` と `BaseClassifier` (`2.17+`, 実験的)**:
+   - 単一 `question` / `route_question` は `RefusalAnswer` で `WorkflowDataError` を投げて停止する。本番分岐では必ず `questions={...}` (または `QuestionsProvider`) + `route_fn` (`None` 返却) + `DEFAULT_ROUTE` を使う。
+   - `route_fn` が `list` で動的 Fan-Out するとき、複数終端ノードが出力を返すと `WorkflowConfigurationError` になる。また単純に `JoinNode` へ繋ぐと一部ブランチのみ発火した回に後続ノードが無言で未実行になるため、**主応答 1 本のみ出力を返し、副次アラートは `return None` の副作用シンク**にする。
+   - `ClassifierNode` は `BaseNode` のため `BasePlugin` の `before_model_callback` / `after_model_callback` を経由せず、Preview 環境では `response.model_version` も `None`、組み込みリトライも無い。監査ログと一時障害リトライは `BaseClassifier` の Decorator で包む。
 
 ## 2. モデル階層と環境設定
 
@@ -50,5 +54,6 @@ pipeline = Workflow(
 | 標準メイン / 審査 | 汎用ツール実行・二値 Judge | `DEFAULT_MODEL=gemini-4-hydrogen` (`LOW`/`MEDIUM`/`HIGH`/`XHIGH`) |
 | 軽量・高速 | カスケード初段・定型分類 | `FAST_MODEL=gemini-3.5-flash-lite` |
 | 最上位推論 | 難問エスカレーション・複雑計画 | `ESCALATION_MODEL=gemini-4-carbon` |
+| 校正済み分類(Preview) | 単一パス多軸分岐・補助リスク判定(出力 0) | `DECISION_MODEL=gemini-decision-2` (`DECISION_LOCATION=global`) |
 
 認証・エンドポイント分離・トレース秘匿・CLI ツール分離の詳細手順は [references/runtime-and-auth.md](./references/runtime-and-auth.md) を、検証済み実装テンプレート(`Workflow`・`@node` ルーター・`App(plugins=...)`・全イベント収集)は [references/adk-recipes.md](./references/adk-recipes.md) を参照してください。

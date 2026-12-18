@@ -2,7 +2,7 @@
 name: pattern-code-reviewer
 description: >-
   Audits existing AI agent codebases, configs, and evaluation suites in read-only
-  mode against production design patterns (PROD-01..08 and CLI-02/04), reporting
+  mode against production design patterns (PROD-01..09 and CLI-02/04), reporting
   P0/P1/P2 findings anchored to exact file and line numbers. AI エージェント実装の
   コードレビュー・本番品質監査・セキュリティや評価の穴の検出に使う。Use when
   reviewing an AI agent PR, checking for prompt-only security gaps, missing
@@ -34,6 +34,11 @@ Inspect code, Dockerfiles, compose/env configs, and tests for these high-impact 
    - 1–5 Likert judge scales instead of Fail-Closed binary (`yes` / `no` / `unknown`) per-criterion checks.
    - Missing Dev/Holdout dataset split, missing negative/refusal test cases, or missing per-category collapse checks in CI gates.
    - Missing offline deterministic unit tests or multi-turn adversarial / cross-tenant isolation tests.
+5. **Unsafe Probabilistic Routing & Classifier Gaps (P0/P1, `PROD-09`)**:
+   - Using a probabilistic classifier as the sole safeguard for destructive/financial/authorization decisions without deterministic allow/deny lists or human approval (`P0`).
+   - Passing untrusted conversation history or raw tool outputs into an advisory tool-gate classifier instead of the isolated parsed `tool_call` (`P1`).
+   - Using ADK `ClassifierNode` with a single `question` / `route_question` without `route_fn` + `DEFAULT_ROUTE` (`RefusalAnswer` crashes the workflow), or omitting `vertexai=True` on `GeminiDecisionsClassifier` when API-key env vars may exist (`P1`).
+   - Dynamic `list[RouteValue]` fan-out where multiple terminal nodes emit output (`WorkflowConfigurationError`), or joining partial dynamic fan-out directly into `JoinNode` (silently drops downstream execution when fewer than all predecessors fire) (`P1`).
 
 # Output Format
 

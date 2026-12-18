@@ -214,3 +214,29 @@ class RoutingStrategy(Protocol):
         self, *, prefix_hash: str, candidates: list[BackendSnapshot]
     ) -> list[BackendSnapshot]: ...
 ```
+
+## 5. 主分岐・副次アラート独立評価と Fail-Closed (`PROD-09`)
+
+```python
+from collections.abc import Mapping
+
+
+def select_primary_and_alerts(
+    *,
+    choice: str | None,
+    probs: Mapping[str, float] | None,
+    urgent_prob: float,
+    has_refusal: bool,
+    min_conf: float = 0.80,
+    min_margin: float = 0.25,
+) -> tuple[str | None, list[str]]:
+    if has_refusal or not choice or not probs:
+        return None, []  # DEFAULT_ROUTE (human_escalation) へ Fail-Closed
+    # 副次アラートは主分岐が曖昧でも落とさないよう先に計算する
+    alerts = ["urgent_alert_sink"] if urgent_prob >= 0.75 else []
+    ranked = sorted(probs.values(), reverse=True)
+    p1, p2 = ranked[0], (ranked[1] if len(ranked) > 1 else 0.0)
+    if choice == "other" or p1 < min_conf or (p1 - p2) < min_margin:
+        return "clarify_or_escalate", alerts
+    return choice, alerts
+```

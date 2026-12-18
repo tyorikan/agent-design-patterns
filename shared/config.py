@@ -20,6 +20,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 _PROJECT_ROOT = Path(__file__).parent.parent
 
 _VALID_THINKING_LEVELS = {"MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"}
+_VALID_DECISION_LOCATIONS = {"global", "us", "eu"}
 _MINIMAL_UNSUPPORTED_PREFIXES = (
     "gemini-4-hydrogen",
     "gemini-4-argon",
@@ -59,6 +60,10 @@ class Settings(BaseSettings):
     fast_model: str = "gemini-3.5-flash-lite"
     escalation_model: str = "gemini-4-carbon"
 
+    # 分類・分岐用モデル設定（Decisions API 向け・Preview。単一リージョンは非対応のため global / us / eu のみ）
+    decision_model: str = "gemini-decision-2"
+    decision_location: str = "global"
+
     # 推論深さ（gemini-4-hydrogen は LOW / MEDIUM / HIGH [モデル既定] / XHIGH に対応、MINIMAL は非対応）
     # 従来の応答速度バランスを維持するためアプリ既定値は MEDIUM とする
     thinking_level: str = "MEDIUM"
@@ -89,6 +94,17 @@ class Settings(BaseSettings):
         if normalized not in _VALID_THINKING_LEVELS:
             raise ValueError(
                 f"thinking_level は {sorted(_VALID_THINKING_LEVELS)} のいずれかを指定してください: {value!r}"
+            )
+        return normalized
+
+    @field_validator("decision_location")
+    @classmethod
+    def _validate_decision_location(cls, value: str) -> str:
+        """Decisions API のロケーションが対応エンドポイント（global / us / eu）かを検証する。"""
+        normalized = value.strip().lower()
+        if normalized not in _VALID_DECISION_LOCATIONS:
+            raise ValueError(
+                f"decision_location は {sorted(_VALID_DECISION_LOCATIONS)} のいずれかを指定してください: {value!r}"
             )
         return normalized
 
