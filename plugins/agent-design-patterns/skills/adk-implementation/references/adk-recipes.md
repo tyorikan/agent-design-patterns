@@ -1,6 +1,6 @@
 # Google ADK Python 2.x 実装コード雛形
 
-ADK 2.13+ でつまずきやすい `Workflow` の並列同期・条件サイクル・横断プラグイン・イベント収集の検証済みテンプレート集です。
+ADK 2.17+ でつまずきやすい `Workflow` の並列同期・条件サイクル・横断プラグイン・`ClassifierNode` 動的 Fan-Out の検証済みテンプレート集です。
 
 ## 1. 並列 Fan-out (`JoinNode`) ＋ 条件付きサイクル (`@node` ルーター)
 
@@ -91,4 +91,37 @@ async def collect_text_and_trajectory(runner: Runner, *, user_id: str, session_i
                 if part.text:
                     chunks.append(part.text)
     return "\n".join(chunks), trajectory
+```
+
+## 4. `ClassifierNode` の動的 Fan-Out と Fail-Closed (`2.17+`)
+
+```python
+from google.adk.labs.classifiers import ClassifierNode, GeminiDecisionsClassifier
+from google.adk.workflow import DEFAULT_ROUTE, START, Workflow
+
+# API キー環境変数混入時の Developer API 暗黙フォールバックを防ぐため vertexai=True を明示
+classifier = GeminiDecisionsClassifier(
+    model="gemini-decision-2",
+    vertexai=True,
+    project="your-project-id",
+    location="global",  # global / us / eu のみ (GOOGLE_CLOUD_LOCATION は無視される)
+)
+
+router = ClassifierNode(
+    name="triage_router",
+    classifier=classifier,
+    questions=questions_provider,
+    route_fn=route_fn,  # RefusalAnswer 時は None を返し DEFAULT_ROUTE へ
+    routes={"billing", "clarify", "urgent_alert_sink"},
+    answer_key="decision_answers",
+)
+
+# 主応答 (billing / clarify) のみ文字列を返し、urgent_alert_sink は return None にする
+workflow = Workflow(
+    name="triage_wf",
+    edges=[
+        (START, router),
+        (router, {"billing": billing, "clarify": clarify, "urgent_alert_sink": urgent_sink, DEFAULT_ROUTE: human}),
+    ],
+)
 ```

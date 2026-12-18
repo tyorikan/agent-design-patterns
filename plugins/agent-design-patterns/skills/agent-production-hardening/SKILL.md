@@ -2,17 +2,18 @@
 name: agent-production-hardening
 description: >-
   Provides framework-neutral production hardening implementation recipes covering
-  PROD-01 through PROD-08: contract execution, idempotent approval gates with
+  PROD-01 through PROD-09: contract execution, idempotent approval gates with
   cumulative anti-splitting, context isolation with kill-switch, model cascade,
   state evaluation, context compaction and budget circuit breakers, governed
-  knowledge attestation (OKF v0.3), and AI Gateway mediation. 本番化・セキュリティ強化・
-  冪等性・人間承認(HITL)・ガードレール・緊急停止(Kill-Switch)・予算制御・AI Gateway 実装に使う。
+  knowledge attestation (OKF v0.3), AI Gateway mediation, and calibrated decision
+  routing. 本番化・セキュリティ強化・冪等性・人間承認・ガードレール・緊急停止・
+  予算制御・AI Gateway・校正済み確率分岐実装に使う。
   Use when hardening an AI agent for production or implementing safety, reliability,
   or cost controls. Don't use for basic orchestration selection (use
   agent-pattern-selector) or read-only audits (use pattern-code-reviewer).
 ---
 
-# AI Agent Production Hardening レシピ集 (`PROD-01〜08`)
+# AI Agent Production Hardening レシピ集 (`PROD-01〜09`)
 
 プロンプトの注意書きではなく、**コード境界・ワークフロー境界・インフラ境界**で本番リスクを封じ込めるための実装パターン集です。
 
@@ -78,3 +79,12 @@ At-Least-Once 実行(リトライ・中断再開)でも二重実行と承認回�
 2. **2 段階トークン基準レート制限**: リクエスト前に入力＋最大出力トークンを予約し、応答後に実測トークンで精算する。優先度(`critical` vs `batch`)で負荷時のシェディングを制御する。
 3. **ルーティング戦略の抽象化**: キャッシュ親和性(プレフィックス一致)や負荷・飽和度に基づくバックエンド選定と、再試行可能エラー(429/5xx)のみの自動フェイルオーバーを `RoutingStrategy` インターフェースへ分離する。
 4. **統一会計台帳**: テナント・優先度・モデル・実測トークン・遅延を標準属性で記録する。
+
+## 8. 校正済み多軸判定と信頼度ゲート分岐 (`PROD-09`)
+
+固定候補からの振り分けや補助リスク判定に汎用生成モデルの JSON 出力を使わず、出力トークン 0 の単一パス校正済み分類器抽象を配置して以下をコード境界で強制する。
+
+1. **決定論プリフィルタ最優先**: 空入力・文字数上限超過・確定数値ルール(金額閾値など)は分類器を呼ばずに即時分岐する。
+2. **3 値信頼度・マージン・分布分散ゲート**: `argmax` を盲信せず、最大確率 `p1`、上位 2 候補マージン `p1 - p2`、明示フォールバックラベル(`other`)、および順序スコアの分散・順序一致マージンで「自動分岐 / 保留・エスカレーション / 範囲外」を切り分ける。閾値はモデル更新のたびにホールドアウトデータで再較正する。
+3. **主応答と副次アラートの独立評価**: 緊急通知・コンプライアンス通知などの副次フラグは主分岐の曖昧性より先に独立評価し、主分岐が保留になってもアラートを握り潰さない。動的 Fan-Out では主応答 1 本のみ出力を返し、副次アラートは出力なし(`None`)の副作用シンク(独立した状態キー)にする。
+4. **Fail-Closed と履歴隔離**: 拒否応答(`Refusal`)や必須回答欠損・一時障害時は必ず安全側デフォルトルートへ倒す。ツール実行前の補助リスク判定では未信頼の会話履歴・過去ツール出力を除外し、パース済み `tool_call` のみを渡す(最終認可は `PROD-02` / `PROD-03` に残す)。

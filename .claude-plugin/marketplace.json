@@ -4,13 +4,13 @@
     "name": "tyorikan"
   },
   "metadata": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "AI agent architecture patterns, production hardening recipes, evaluation gates, and ADK 2.x implementation guidance."
   },
   "plugins": [
     {
       "name": "agent-design-patterns",
-      "description": "25 AI agent design patterns across orchestration, lifecycle, and production hardening (contract execution, idempotent HITL, guardrails/kill-switch, model cascade, state eval, context budgets, OKF knowledge governance, and AI Gateway mediation), plus ADK 2.x and A2A guidance.",
+      "description": "26 AI agent design patterns across orchestration, lifecycle, and production hardening (contract execution, idempotent HITL, guardrails/kill-switch, model cascade, state eval, context budgets, OKF knowledge governance, AI Gateway mediation, and calibrated decision routing), plus ADK 2.x and A2A guidance.",
       "source": "./plugins/agent-design-patterns"
     }
   ]

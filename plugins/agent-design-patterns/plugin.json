@@ -2,8 +2,8 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agent-design-patterns",
   "displayName": "AI Agent Design Patterns",
-  "version": "1.0.0",
-  "description": "Select, implement, test, and harden production AI agents using 25 architectural design patterns across orchestration, lifecycle evaluation gates, and production safety controls.",
+  "version": "1.1.0",
+  "description": "Select, implement, test, and harden production AI agents using 26 architectural design patterns across orchestration, lifecycle evaluation gates, and production safety controls.",
   "logo": "assets/logo.svg",
   "category": "agents",
   "keywords": [
@@ -14,7 +14,9 @@
     "evaluation",
     "production-hardening",
     "guardrails",
-    "ai-gateway"
+    "ai-gateway",
+    "routing",
+    "classifiers"
   ],
   "author": {
     "name": "tyorikan",
